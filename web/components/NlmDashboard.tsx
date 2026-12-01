@@ -3,7 +3,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { BarChart3, Clock3, Filter, LayoutDashboard, ListChecks, LogOut, Moon, ShieldCheck, Sun, TriangleAlert, TrendingUp } from "lucide-react";
 import { Dock, Metric, Panel, dashboardStyles, type DockItem } from "@/components/ui/glassy-dashboard";
-import { BACKGROUND } from "@/lib/assets";
+import { BACKGROUND, LOGO } from "@/lib/assets";
 import { VolumeChart, DailyStacked, HBar, Donut } from "@/components/Charts";
 import TicketTable from "@/components/TicketTable";
 import { logout } from "@/app/login/actions";
@@ -14,7 +14,7 @@ type View = "overview" | "breakdown" | "tickets";
 
 // The real New Line Media logo — same source the proposal-email workflow already pulls from,
 // so both places stay in sync if the file is ever replaced.
-const NLM_LOGO = "https://drive.google.com/uc?export=download&id=18hZ1EkWIYL__lEJtiuRwK94de9yXLuFu";
+const NLM_LOGO = LOGO;
 
 const ITEMS: (DockItem & { description: string })[] = [
   { id: "overview", label: "Overview", short: "Overview", icon: LayoutDashboard, description: "Open work, what is closing, and what needs attention." },
