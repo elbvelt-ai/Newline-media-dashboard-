@@ -15,6 +15,7 @@ WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
+COPY --from=build /app/public ./public
 # create-user script runs inside the container: docker compose exec -e PASSWORD=... dashboard node scripts/create-user.mjs ...
 COPY --from=build /app/scripts ./scripts
 USER node

@@ -1,7 +1,8 @@
 "use client";
 
 import { useActionState, useEffect, useState } from "react";
-import { dashboardStyles, studioPhoto } from "@/components/ui/glassy-dashboard";
+import { dashboardStyles } from "@/components/ui/glassy-dashboard";
+import { BACKGROUND } from "@/lib/assets";
 import { login } from "./actions";
 
 export default function LoginForm() {
@@ -24,7 +25,7 @@ export default function LoginForm() {
         .nlm-login .gd-search input{inline-size:100%;font-size:14px;min-block-size:42px}
         .nlm-err{color:var(--gd-coral);font-size:12px;font-weight:750}
       `}</style>
-      <img className="gd-background" src={studioPhoto} alt="" aria-hidden="true" fetchPriority="high" />
+      <img className="gd-background" src={BACKGROUND} alt="" aria-hidden="true" fetchPriority="high" />
       <div className="nlm-login">
         <form action={action} className="gd-panel gd-stage">
           <div className="gd-brand">

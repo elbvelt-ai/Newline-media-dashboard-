@@ -2,7 +2,8 @@
 
 import { useEffect, useState, type CSSProperties } from "react";
 import { BarChart3, Clock3, Filter, LayoutDashboard, ListChecks, LogOut, Moon, ShieldCheck, Sun, TriangleAlert, TrendingUp } from "lucide-react";
-import { Dock, Metric, Panel, dashboardStyles, studioPhoto, type DockItem } from "@/components/ui/glassy-dashboard";
+import { Dock, Metric, Panel, dashboardStyles, type DockItem } from "@/components/ui/glassy-dashboard";
+import { BACKGROUND } from "@/lib/assets";
 import { VolumeChart, DailyStacked, HBar, Donut } from "@/components/Charts";
 import TicketTable from "@/components/TicketTable";
 import { logout } from "@/app/login/actions";
@@ -85,7 +86,7 @@ export default function NlmDashboard({ data, label, isMaster, market, showAnalys
   return (
     <div className="gd-app" data-theme={theme} style={{ "--gd-panel-frost": "12px" } as CSSProperties}>
       <style>{dashboardStyles + extraStyles}</style>
-      <img className="gd-background" src={studioPhoto} alt="" aria-hidden="true" fetchPriority="high" />
+      <img className="gd-background" src={BACKGROUND} alt="" aria-hidden="true" fetchPriority="high" />
       <div className="gd-surround">
         <header className="gd-top">
           <div className="gd-brand">
