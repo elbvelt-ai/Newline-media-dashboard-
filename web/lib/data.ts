@@ -18,14 +18,16 @@ export type TicketRow = {
 export type DateRange = { from: Date; to: Date };
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
+const DAY_MS = 86400000;
 
 /**
  * Every query is scoped here: a non-master user can only ever see their own categories,
  * and `market` (the master's filter) is ignored for them.
  *
- * `range`, when given, narrows the Tickets list to tickets created within that window —
- * it does not affect the Overview KPIs or charts, which stay on their own fixed windows
- * (today / this month / last 12 months / last 30 days) regardless of the selected range.
+ * `range`, when given, is the single source of truth for the whole dashboard — KPIs, both
+ * charts, and every breakdown narrow to it, not just the Tickets list. With no range
+ * ("All time"), each metric keeps its own original fixed window (today / this month / last
+ * 12 months / last 30 days), which is the dashboard's default view.
  */
 export async function getDashboard(user: User, market: string | null, range: DateRange | null = null) {
   const m = user.isMaster ? market : null;
@@ -35,55 +37,79 @@ export async function getDashboard(user: User, market: string | null, range: Dat
   const OPEN = `t.status <> 'Closed'`;
   const CLOSED = `t.status = 'Closed'`;
 
-  const ticketRangeClause = range ? `AND t.created_time BETWEEN $4 AND $5` : "";
-  const ticketParams = range ? [...p, range.from, range.to] : p;
+  // Shared "narrow by created_time" clause used wherever a metric has no fixed window of its
+  // own in all-time mode (open tickets, overdue, stale, open-by-analyst, type/market breakdowns,
+  // the ticket list itself) — unrestricted when no range is selected, just like before.
+  const createdInRange = range ? `AND t.created_time BETWEEN $4 AND $5` : "";
+  const prParams = range ? [...p, range.from, range.to] : p;
+
+  // Previous period of equal length, for the "vs previous period" comparison chip.
+  const prevFrom = range ? new Date(range.from.getTime() - (range.to.getTime() - range.from.getTime())) : null;
+  const prevTo = range ? range.from : null;
+  const kpiParams = range ? [...p, range.from, range.to, prevFrom, prevTo] : p;
+
+  // Volume chart: bucket by month across the selected range, or the trailing 12 months when none is set.
+  const volumeFrom = range ? range.from : new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 11, 1));
+  const volumeTo = range ? range.to : new Date();
+
+  // Daily-closed chart: bucket by day across the selected range (clipped to its last 90 days
+  // so a long custom range doesn't blow up the chart), or the trailing 30 days when none is set.
+  const dailyTo = range ? range.to : new Date();
+  const dailyFromUnclipped = range ? range.from : new Date(Date.now() - 29 * DAY_MS);
+  const dailyFrom = range && dailyTo.getTime() - dailyFromUnclipped.getTime() > 90 * DAY_MS
+    ? new Date(dailyTo.getTime() - 89 * DAY_MS)
+    : dailyFromUnclipped;
 
   const [kpi, hours, created, closed, daily, aOpen, aMonth, types, markets, tickets, synced, allMarkets] = await Promise.all([
     pool.query(
       `SELECT
-        count(*) FILTER (WHERE ${OPEN})::int AS open,
+        count(*) FILTER (WHERE ${OPEN} ${createdInRange})::int AS open,
         count(*) FILTER (WHERE ${CLOSED} AND t.closed_time::date = current_date)::int AS closed_today,
         count(*) FILTER (WHERE ${CLOSED} AND t.closed_time >= date_trunc('month', now()))::int AS closed_month,
         count(*) FILTER (WHERE ${CLOSED} AND t.closed_time >= date_trunc('month', now()) - interval '1 month' AND t.closed_time < date_trunc('month', now()))::int AS closed_last_month,
-        count(*) FILTER (WHERE ${OPEN} AND t.due_date < now())::int AS overdue,
-        count(*) FILTER (WHERE ${OPEN} AND COALESCE(t.modified_time, t.created_time) < now() - interval '14 days')::int AS stale,
-        round((avg(extract(epoch FROM t.closed_time - t.created_time) / 3600) FILTER (WHERE ${CLOSED} AND t.closed_time IS NOT NULL))::numeric, 1)::float8 AS avg_hours
-       ${scope}`, p),
+        count(*) FILTER (WHERE ${CLOSED} ${range ? "AND t.closed_time BETWEEN $4 AND $5" : "AND false"})::int AS closed_period,
+        count(*) FILTER (WHERE ${CLOSED} ${range ? "AND t.closed_time BETWEEN $6 AND $7" : "AND false"})::int AS prev_period_closed,
+        count(*) FILTER (WHERE ${OPEN} AND t.due_date < now() ${createdInRange})::int AS overdue,
+        count(*) FILTER (WHERE ${OPEN} AND COALESCE(t.modified_time, t.created_time) < now() - interval '14 days' ${createdInRange})::int AS stale,
+        round((avg(extract(epoch FROM t.closed_time - t.created_time) / 3600) FILTER (WHERE ${CLOSED} ${range ? "AND t.closed_time BETWEEN $4 AND $5" : "AND t.closed_time IS NOT NULL"}))::numeric, 1)::float8 AS avg_hours
+       ${scope}`, kpiParams),
     pool.query(
       `SELECT COALESCE(sum(e.hours), 0)::float8 AS h
        FROM ticket_time_entries e JOIN tickets t ON t.ticket_id = e.ticket_id
        WHERE ($1::boolean OR t.category = ANY($2::text[])) AND ($3::text IS NULL OR t.category = $3)
-         AND e.entry_date >= date_trunc('week', now())`, p),
+         AND (${range ? "e.entry_date BETWEEN $4 AND $5" : "e.entry_date >= date_trunc('week', now())"})`, prParams),
     pool.query(`SELECT to_char(date_trunc('month', t.created_time), 'YYYY-MM') AS k, count(*)::int AS n ${scope}
-                AND t.created_time >= date_trunc('month', now()) - interval '11 months' GROUP BY 1`, p),
+                AND t.created_time BETWEEN $4 AND $5 GROUP BY 1`, [...p, volumeFrom, volumeTo]),
     pool.query(`SELECT to_char(date_trunc('month', t.closed_time), 'YYYY-MM') AS k, count(*)::int AS n ${scope}
-                AND ${CLOSED} AND t.closed_time >= date_trunc('month', now()) - interval '11 months' GROUP BY 1`, p),
+                AND ${CLOSED} AND t.closed_time BETWEEN $4 AND $5 GROUP BY 1`, [...p, volumeFrom, volumeTo]),
     pool.query(`SELECT t.closed_time::date::text AS d, ${asg} AS a, count(*)::int AS n ${scope}
-                AND ${CLOSED} AND t.closed_time >= now() - interval '30 days' GROUP BY 1, 2`, p),
-    pool.query(`SELECT ${asg} AS name, count(*)::int AS n ${scope} AND ${OPEN} GROUP BY 1 ORDER BY 2 DESC`, p),
+                AND ${CLOSED} AND t.closed_time BETWEEN $4 AND $5 GROUP BY 1, 2`, [...p, dailyFrom, dailyTo]),
+    pool.query(`SELECT ${asg} AS name, count(*)::int AS n ${scope} AND ${OPEN} ${createdInRange} GROUP BY 1 ORDER BY 2 DESC`, prParams),
     pool.query(`SELECT ${asg} AS name, count(*)::int AS n ${scope}
-                AND ${CLOSED} AND t.closed_time >= date_trunc('month', now()) GROUP BY 1 ORDER BY 2 DESC`, p),
-    pool.query(`SELECT COALESCE(NULLIF(t.sub_category,''),'Untyped') AS name, count(*)::int AS n ${scope} GROUP BY 1 ORDER BY 2 DESC`, p),
-    pool.query(`SELECT COALESCE(NULLIF(t.category,''),'Untagged') AS name, count(*)::int AS n ${scope} GROUP BY 1 ORDER BY 2 DESC`, p),
+                AND ${CLOSED} AND (${range ? "t.closed_time BETWEEN $4 AND $5" : "t.closed_time >= date_trunc('month', now())"}) GROUP BY 1 ORDER BY 2 DESC`, prParams),
+    pool.query(`SELECT COALESCE(NULLIF(t.sub_category,''),'Untyped') AS name, count(*)::int AS n ${scope} ${createdInRange} GROUP BY 1 ORDER BY 2 DESC`, prParams),
+    pool.query(`SELECT COALESCE(NULLIF(t.category,''),'Untagged') AS name, count(*)::int AS n ${scope} ${createdInRange} GROUP BY 1 ORDER BY 2 DESC`, prParams),
     pool.query(
       `SELECT COALESCE(t.ticket_number, t.ticket_id) AS number, t.subject, t.status, t.priority, ${asg} AS assignee,
               COALESCE(NULLIF(t.category,''),'Untagged') AS category, COALESCE(NULLIF(t.sub_category,''),'Untyped') AS type,
               t.created_time, t.due_date, t.closed_time, t.modified_time
        ${scope}
-       ${ticketRangeClause}
-       ORDER BY t.created_time DESC LIMIT 1500`, ticketParams),
+       ${createdInRange}
+       ORDER BY t.created_time DESC LIMIT 1500`, prParams),
     pool.query(`SELECT max(updated_at) AS s FROM tickets`),
     user.isMaster
       ? pool.query(`SELECT DISTINCT category AS name FROM tickets WHERE category IS NOT NULL AND category <> '' ORDER BY 1`)
       : Promise.resolve({ rows: [] as { name: string }[] }),
   ]);
 
-  // 12-month volume, filled so empty months show as 0
+  // Volume chart buckets: one per month spanned by the active window (range, or trailing 12 months).
   const months: string[] = [];
-  const d0 = new Date();
-  for (let i = 11; i >= 0; i--) {
-    const d = new Date(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() - i, 1));
-    months.push(d.toISOString().slice(0, 7));
+  {
+    const start = new Date(Date.UTC(volumeFrom.getUTCFullYear(), volumeFrom.getUTCMonth(), 1));
+    const end = new Date(Date.UTC(volumeTo.getUTCFullYear(), volumeTo.getUTCMonth(), 1));
+    for (let d = start; d <= end; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) {
+      months.push(d.toISOString().slice(0, 7));
+    }
   }
   const cm = new Map<string, number>(created.rows.map((r) => [r.k, r.n]));
   const xm = new Map<string, number>(closed.rows.map((r) => [r.k, r.n]));
@@ -93,11 +119,12 @@ export async function getDashboard(user: User, market: string | null, range: Dat
     closed: xm.get(k) ?? 0,
   }));
 
-  // Closed by day, stacked per analyst (last 30 days)
+  // Closed by day, stacked per analyst, across the active window (range, clipped to 90 days, or trailing 30 days).
   const analysts = [...new Set<string>(daily.rows.map((r) => r.a))];
   const byDay = new Map<string, Record<string, number | string>>();
-  for (let i = 29; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10);
+  const spanDays = Math.round((dailyTo.getTime() - dailyFrom.getTime()) / DAY_MS);
+  for (let i = spanDays; i >= 0; i--) {
+    const d = new Date(dailyTo.getTime() - i * DAY_MS).toISOString().slice(0, 10);
     byDay.set(d, { day: d.slice(5) });
   }
   for (const r of daily.rows) {

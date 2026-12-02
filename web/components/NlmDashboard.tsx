@@ -132,6 +132,10 @@ export default function NlmDashboard({ data, label, isMaster, market, showAnalys
     ? new Date(data.syncedAt).toLocaleString("en-US", { timeZone: "UTC", dateStyle: "medium", timeStyle: "short" }) + " UTC"
     : "never";
   const rangeLabel = RANGE_OPTIONS.find(o => o.value === (range ?? "all"))?.label;
+  // When a date range is picked, every KPI, chart and breakdown below narrows to it —
+  // not just the Tickets list. "All time" (the default) keeps each metric's own fixed window.
+  const rangeActive = !!rangeLabel && rangeLabel !== "All time";
+  const periodDelta = k.closed_period - k.prev_period_closed;
 
   return (
     <div className="gd-app" data-theme={theme} style={{ "--gd-panel-frost": "12px" } as CSSProperties}>
@@ -185,7 +189,7 @@ export default function NlmDashboard({ data, label, isMaster, market, showAnalys
                   <p>
                     {market && isMaster ? `${market} · ` : ""}
                     {current.description}
-                    {view === "tickets" && rangeLabel && rangeLabel !== "All time" ? ` · ${rangeLabel}` : ""}
+                    {rangeActive ? ` · ${rangeLabel}` : ""}
                   </p>
                 </div>
               </header>
@@ -194,19 +198,31 @@ export default function NlmDashboard({ data, label, isMaster, market, showAnalys
                 {view === "overview" && (
                   <div className="gd-analytics">
                     <div className="nlm-kpis">
-                      <Metric title="Open tickets" icon={<ListChecks />} value={k.open} detail="not yet closed" tone="teal" />
-                      <Metric title="Closed today" icon={<ShieldCheck />} value={k.closed_today} detail="resolved so far today" />
-                      <Metric title="Closed this month" icon={<TrendingUp />} value={k.closed_month}
-                        change={`${delta >= 0 ? "+" : "−"}${Math.abs(delta)}`} detail={`vs ${k.closed_last_month} last month`} />
-                      <Metric title="No update in 2+ weeks" icon={<Clock3 />} value={k.stale} detail="open and quiet" tone={k.stale > 0 ? "coral" : undefined} />
-                      <Metric title="Overdue" icon={<TriangleAlert />} value={k.overdue} detail="past their due date" tone={k.overdue > 0 ? "coral" : undefined} />
-                      <Metric title="Time worked this week" icon={<Clock3 />} value={k.hours_week} format="hours" detail="logged on tickets" />
+                      <Metric title="Open tickets" icon={<ListChecks />} value={k.open}
+                        detail={rangeActive ? `not yet closed · ${rangeLabel}` : "not yet closed"} tone="teal" />
+                      <Metric title={rangeActive ? "Closed in period" : "Closed today"} icon={<ShieldCheck />}
+                        value={rangeActive ? k.closed_period : k.closed_today}
+                        detail={rangeActive ? rangeLabel : "resolved so far today"} />
+                      <Metric title={rangeActive ? "vs previous period" : "Closed this month"} icon={<TrendingUp />}
+                        value={rangeActive ? k.closed_period : k.closed_month}
+                        change={`${(rangeActive ? periodDelta : delta) >= 0 ? "+" : "−"}${Math.abs(rangeActive ? periodDelta : delta)}`}
+                        detail={rangeActive ? `vs ${k.prev_period_closed} previous period` : `vs ${k.closed_last_month} last month`} />
+                      <Metric title="No update in 2+ weeks" icon={<Clock3 />} value={k.stale}
+                        detail={rangeActive ? `open and quiet · ${rangeLabel}` : "open and quiet"} tone={k.stale > 0 ? "coral" : undefined} />
+                      <Metric title="Overdue" icon={<TriangleAlert />} value={k.overdue}
+                        detail={rangeActive ? `past their due date · ${rangeLabel}` : "past their due date"} tone={k.overdue > 0 ? "coral" : undefined} />
+                      <Metric title={rangeActive ? "Time worked (period)" : "Time worked this week"} icon={<Clock3 />}
+                        value={k.hours_week} format="hours" detail={rangeActive ? rangeLabel : "logged on tickets"} />
                     </div>
                     <div className="gd-analytics-grid">
-                      <Panel title="Ticket volume" subtitle="Opened and closed, last 12 months"><VolumeChart data={data.volume} /></Panel>
-                      <Panel title="Tickets by type" subtitle="All tickets in scope"><Donut data={data.types} /></Panel>
+                      <Panel title="Ticket volume" subtitle={rangeActive ? rangeLabel : "Opened and closed, last 12 months"}><VolumeChart data={data.volume} /></Panel>
+                      <Panel title="Tickets by type" subtitle={rangeActive ? rangeLabel : "All tickets in scope"}><Donut data={data.types} /></Panel>
                     </div>
-                    <Panel title="Closed per day" subtitle={showAnalysts ? "Last 30 days, by analyst" : "Last 30 days"}>
+                    <Panel title="Closed per day" subtitle={
+                      rangeActive
+                        ? (showAnalysts ? `${rangeLabel}, by analyst` : rangeLabel)
+                        : (showAnalysts ? "Last 30 days, by analyst" : "Last 30 days")
+                    }>
                       <DailyStacked analysts={data.daily.analysts} rows={data.daily.rows} />
                     </Panel>
                   </div>
@@ -214,10 +230,10 @@ export default function NlmDashboard({ data, label, isMaster, market, showAnalys
 
                 {view === "breakdown" && (
                   <div className="nlm-grid">
-                    <Panel title="By type" subtitle="End User Computer, Network, Broadcast…"><HBar data={data.types} color={1} /></Panel>
-                    {scoped && <Panel title="By market" subtitle="Station / category"><Donut data={data.markets} /></Panel>}
-                    {showAnalysts && <Panel title="Open by analyst" subtitle="Current ticket load"><HBar data={data.analystOpen} color={2} /></Panel>}
-                    {showAnalysts && <Panel title="Closed this month by analyst"><HBar data={data.analystMonth} color={0} /></Panel>}
+                    <Panel title="By type" subtitle={rangeActive ? rangeLabel : "End User Computer, Network, Broadcast…"}><HBar data={data.types} color={1} /></Panel>
+                    {scoped && <Panel title="By market" subtitle={rangeActive ? rangeLabel : "Station / category"}><Donut data={data.markets} /></Panel>}
+                    {showAnalysts && <Panel title="Open by analyst" subtitle={rangeActive ? rangeLabel : "Current ticket load"}><HBar data={data.analystOpen} color={2} /></Panel>}
+                    {showAnalysts && <Panel title={rangeActive ? "Closed (period) by analyst" : "Closed this month by analyst"} subtitle={rangeActive ? rangeLabel : undefined}><HBar data={data.analystMonth} color={0} /></Panel>}
                   </div>
                 )}
 
