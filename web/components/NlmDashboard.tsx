@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type CSSProperties } from "react";
-import { BarChart3, Clock3, Filter, LayoutDashboard, ListChecks, LogOut, Moon, ShieldCheck, Sun, TriangleAlert, TrendingUp } from "lucide-react";
+import { BarChart3, CalendarDays, Clock3, Filter, LayoutDashboard, ListChecks, LogOut, Moon, ShieldCheck, Sun, TriangleAlert, TrendingUp } from "lucide-react";
 import { Dock, Metric, Panel, dashboardStyles, type DockItem } from "@/components/ui/glassy-dashboard";
 import { BACKGROUND, LOGO } from "@/lib/assets";
 import { VolumeChart, DailyStacked, HBar, Donut } from "@/components/Charts";
@@ -22,6 +22,15 @@ const ITEMS: (DockItem & { description: string })[] = [
   { id: "tickets", label: "Tickets", short: "Tickets", icon: ListChecks, description: "Every open ticket, unassigned first, grouped by station." },
 ];
 
+const RANGE_OPTIONS: { value: string; label: string }[] = [
+  { value: "all", label: "All time" },
+  { value: "24h", label: "Last 24 hours" },
+  { value: "7d", label: "Last 7 days" },
+  { value: "30d", label: "Last 30 days" },
+  { value: "90d", label: "Last 90 days" },
+  { value: "custom", label: "Custom range…" },
+];
+
 // Small additions on top of the component's stylesheet
 const extraStyles = `
 .nlm-kpis{display:grid;gap:12px;grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -36,6 +45,9 @@ const extraStyles = `
 .gd-table-scroll th{cursor:pointer;user-select:none}
 .nlm-od{color:var(--gd-coral);font-weight:850;font-size:10px;margin-inline-start:4px}
 .nlm-out{margin:0;display:contents}
+.nlm-range-icon{margin-inline-start:10px}
+.nlm-range-date{border:0;background:transparent;font-weight:750;font-size:12px;color:inherit}
+.nlm-range-go{font-size:11px;font-weight:750;padding:4px 10px;border-radius:999px;border:0;background:var(--gd-teal);color:#fff;cursor:pointer}
 @media (max-width:760px){.nlm-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 `;
 
@@ -54,12 +66,45 @@ function usePersistedTheme() {
   return [theme, toggle] as const;
 }
 
-export default function NlmDashboard({ data, label, isMaster, market, showAnalysts }: {
+function RangePicker({ range, rangeFrom, rangeTo }: { range: string | null; rangeFrom: string | null; rangeTo: string | null }) {
+  const [customOpen, setCustomOpen] = useState(range === "custom");
+  return (
+    <>
+      <CalendarDays aria-hidden="true" className="nlm-range-icon" style={{ width: 14, height: 14 }} />
+      <select
+        name="range"
+        className="nlm-select"
+        aria-label="Date range"
+        defaultValue={range ?? "all"}
+        onChange={e => {
+          const v = e.currentTarget.value;
+          setCustomOpen(v === "custom");
+          if (v !== "custom") e.currentTarget.form?.requestSubmit();
+        }}
+      >
+        {RANGE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+      {customOpen && (
+        <>
+          <input type="date" name="from" defaultValue={rangeFrom ?? ""} className="nlm-range-date" aria-label="From date" />
+          <span aria-hidden="true">–</span>
+          <input type="date" name="to" defaultValue={rangeTo ?? ""} className="nlm-range-date" aria-label="To date" />
+          <button type="submit" className="nlm-range-go">Apply</button>
+        </>
+      )}
+    </>
+  );
+}
+
+export default function NlmDashboard({ data, label, isMaster, market, showAnalysts, range, rangeFrom, rangeTo }: {
   data: Data;
   label: string;
   isMaster: boolean;
   market: string | null;
   showAnalysts: boolean;
+  range: string | null;
+  rangeFrom: string | null;
+  rangeTo: string | null;
 }) {
   const [view, setView] = useState<View>("overview");
   const [theme, toggleTheme] = usePersistedTheme();
@@ -86,6 +131,7 @@ export default function NlmDashboard({ data, label, isMaster, market, showAnalys
   const synced = data.syncedAt
     ? new Date(data.syncedAt).toLocaleString("en-US", { timeZone: "UTC", dateStyle: "medium", timeStyle: "short" }) + " UTC"
     : "never";
+  const rangeLabel = RANGE_OPTIONS.find(o => o.value === (range ?? "all"))?.label;
 
   return (
     <div className="gd-app" data-theme={theme} style={{ "--gd-panel-frost": "12px" } as CSSProperties}>
@@ -108,12 +154,14 @@ export default function NlmDashboard({ data, label, isMaster, market, showAnalys
                 <option value="">{label}: all markets</option>
                 {data.marketList.map(m => <option key={m} value={m}>{m}</option>)}
               </select>
+              <RangePicker range={range} rangeFrom={rangeFrom} rangeTo={rangeTo} />
             </form>
           ) : (
-            <div className="gd-ask" style={{ cursor: "default" }}>
+            <form method="get" className="gd-ask" style={{ cursor: "default" }}>
               <span className="gd-orb" aria-hidden="true" />
               <span className="gd-prompt">{label}</span>
-            </div>
+              <RangePicker range={range} rangeFrom={rangeFrom} rangeTo={rangeTo} />
+            </form>
           )}
 
           <div className="gd-top-actions">
@@ -134,7 +182,11 @@ export default function NlmDashboard({ data, label, isMaster, market, showAnalys
               <header className="gd-view-head">
                 <div>
                   <h1>{current.label}</h1>
-                  <p>{market && isMaster ? `${market} · ` : ""}{current.description}</p>
+                  <p>
+                    {market && isMaster ? `${market} · ` : ""}
+                    {current.description}
+                    {view === "tickets" && rangeLabel && rangeLabel !== "All time" ? ` · ${rangeLabel}` : ""}
+                  </p>
                 </div>
               </header>
 

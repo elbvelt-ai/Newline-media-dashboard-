@@ -15,19 +15,28 @@ export type TicketRow = {
   modified: string | null;
 };
 
+export type DateRange = { from: Date; to: Date };
+
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
 /**
  * Every query is scoped here: a non-master user can only ever see their own categories,
  * and `market` (the master's filter) is ignored for them.
+ *
+ * `range`, when given, narrows the Tickets list to tickets created within that window —
+ * it does not affect the Overview KPIs or charts, which stay on their own fixed windows
+ * (today / this month / last 12 months / last 30 days) regardless of the selected range.
  */
-export async function getDashboard(user: User, market: string | null) {
+export async function getDashboard(user: User, market: string | null, range: DateRange | null = null) {
   const m = user.isMaster ? market : null;
   const p = [user.isMaster, user.categories, m];
   const scope = `FROM tickets t WHERE ($1::boolean OR t.category = ANY($2::text[])) AND ($3::text IS NULL OR t.category = $3)`;
   const asg = `COALESCE(NULLIF(t.assignee,''),'Unassigned')`;
   const OPEN = `t.status <> 'Closed'`;
   const CLOSED = `t.status = 'Closed'`;
+
+  const ticketRangeClause = range ? `AND t.created_time BETWEEN $4 AND $5` : "";
+  const ticketParams = range ? [...p, range.from, range.to] : p;
 
   const [kpi, hours, created, closed, daily, aOpen, aMonth, types, markets, tickets, synced, allMarkets] = await Promise.all([
     pool.query(
@@ -61,7 +70,8 @@ export async function getDashboard(user: User, market: string | null) {
               COALESCE(NULLIF(t.category,''),'Untagged') AS category, COALESCE(NULLIF(t.sub_category,''),'Untyped') AS type,
               t.created_time, t.due_date, t.closed_time, t.modified_time
        ${scope}
-       ORDER BY t.created_time DESC LIMIT 1500`, p),
+       ${ticketRangeClause}
+       ORDER BY t.created_time DESC LIMIT 1500`, ticketParams),
     pool.query(`SELECT max(updated_at) AS s FROM tickets`),
     user.isMaster
       ? pool.query(`SELECT DISTINCT category AS name FROM tickets WHERE category IS NOT NULL AND category <> '' ORDER BY 1`)
