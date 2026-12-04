@@ -37,9 +37,14 @@ const ageMs = (t: TicketRow) => (t.closed ? new Date(t.closed).getTime() : Date.
 const isClosed = (t: TicketRow) => t.status === "Closed";
 // The date a ticket is "placed" on the timeline for range filtering: when it closed if closed, otherwise when it was created.
 const refDate = (t: TicketRow) => (isClosed(t) ? t.closed : t.created);
+// Mirror the "stale" / "overdue" KPI definitions from lib/data.ts exactly, so clicking either
+// card on the Overview tab lands on precisely the tickets that card counted.
+const DAY_MS = 86400000;
+const isStale = (t: TicketRow) => !isClosed(t) && Date.now() - new Date(t.modified ?? t.created ?? Date.now()).getTime() > 14 * DAY_MS;
+const isOverdue = (t: TicketRow) => !isClosed(t) && !!t.due && new Date(t.due) < new Date();
 
 function Row({ t, onOpen }: { t: TicketRow; onOpen: (t: TicketRow) => void }) {
-  const od = !isClosed(t) && t.due && new Date(t.due) < new Date();
+  const od = isOverdue(t);
   return (
     <tr className="gd-ticket-row" onClick={() => onOpen(t)} tabIndex={0}
       onKeyDown={(e) => { if (e.key === "Enter") onOpen(t); }}>
@@ -62,14 +67,17 @@ function Row({ t, onOpen }: { t: TicketRow; onOpen: (t: TicketRow) => void }) {
   );
 }
 
-export default function TicketTable({ tickets, groupByMarket, initialQuery, initialStatus }: {
-  tickets: TicketRow[]; groupByMarket: boolean; initialQuery?: string; initialStatus?: "open" | "closed";
+type StatusFilter = "open" | "closed" | "all" | "stale" | "overdue";
+
+export default function TicketTable({ tickets, groupByMarket, initialQuery, initialStatus, initialRange }: {
+  tickets: TicketRow[]; groupByMarket: boolean; initialQuery?: string; initialStatus?: StatusFilter;
+  initialRange?: { range: RangeKey; from?: string; to?: string };
 }) {
   const [q, setQ] = useState(initialQuery ?? "");
-  const [f, setF] = useState<"open" | "closed" | "all">(initialStatus ?? "open");
-  const [range, setRange] = useState<RangeKey>("all");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [f, setF] = useState<StatusFilter>(initialStatus ?? "open");
+  const [range, setRange] = useState<RangeKey>(initialRange?.range ?? "all");
+  const [from, setFrom] = useState(initialRange?.from ?? "");
+  const [to, setTo] = useState(initialRange?.to ?? "");
   const [key, setKey] = useState<Key>("created");
   const [dir, setDir] = useState(-1);
   const [openTicket, setOpenTicket] = useState<TicketRow | null>(null);
@@ -91,6 +99,8 @@ export default function TicketTable({ tickets, groupByMarket, initialQuery, init
     const rows = tickets.filter((t) => {
       if (f === "open" && isClosed(t)) return false;
       if (f === "closed" && !isClosed(t)) return false;
+      if (f === "stale" && !isStale(t)) return false;
+      if (f === "overdue" && !isOverdue(t)) return false;
       if (!inRange(refDate(t))) return false;
       return !ql || `${t.number} ${t.subject} ${t.assignee} ${t.type} ${t.category}`.toLowerCase().includes(ql);
     });
@@ -119,10 +129,12 @@ export default function TicketTable({ tickets, groupByMarket, initialQuery, init
           <input type="search" placeholder="Search tickets" aria-label="Search tickets" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
         <label className="gd-filter"><Filter aria-hidden="true" />
-          <select aria-label="Filter by status" value={f} onChange={(e) => setF(e.target.value as "open" | "closed" | "all")}>
+          <select aria-label="Filter by status" value={f} onChange={(e) => setF(e.target.value as StatusFilter)}>
             <option value="open">Open</option>
             <option value="closed">Closed</option>
             <option value="all">All</option>
+            <option value="stale">Stale (2+ weeks quiet)</option>
+            <option value="overdue">Overdue</option>
           </select>
         </label>
         <label className="gd-filter">
