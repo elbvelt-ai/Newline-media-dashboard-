@@ -3,6 +3,7 @@ import type { User } from "./auth";
 
 export type TicketRow = {
   number: string;
+  ticketId: string;
   subject: string;
   status: string;
   priority: string;
@@ -29,6 +30,17 @@ const DAY_MS = 86400000;
  * ("All time"), each metric keeps its own original fixed window (today / this month / last
  * 12 months / last 30 days), which is the dashboard's default view.
  */
+/** True if the given Zoho ticket_id is within this user's scope (master sees everything;
+ * a market login only sees tickets whose category is one of its own). Used to gate the
+ * per-ticket conversation-history API so a market login can't probe arbitrary ticket IDs. */
+export async function ticketInScope(user: User, ticketId: string): Promise<boolean> {
+  const { rows } = await pool.query(
+    `SELECT 1 FROM tickets WHERE ticket_id = $1 AND ($2::boolean OR category = ANY($3::text[])) LIMIT 1`,
+    [ticketId, user.isMaster, user.categories]
+  );
+  return rows.length > 0;
+}
+
 export async function getDashboard(user: User, market: string | null, range: DateRange | null = null) {
   const m = user.isMaster ? market : null;
   const p = [user.isMaster, user.categories, m];
@@ -90,7 +102,7 @@ export async function getDashboard(user: User, market: string | null, range: Dat
     pool.query(`SELECT COALESCE(NULLIF(t.sub_category,''),'Untyped') AS name, count(*)::int AS n ${scope} ${createdInRange} GROUP BY 1 ORDER BY 2 DESC`, prParams),
     pool.query(`SELECT COALESCE(NULLIF(t.category,''),'Untagged') AS name, count(*)::int AS n ${scope} ${createdInRange} GROUP BY 1 ORDER BY 2 DESC`, prParams),
     pool.query(
-      `SELECT COALESCE(t.ticket_number, t.ticket_id) AS number, t.subject, t.status, t.priority, ${asg} AS assignee,
+      `SELECT COALESCE(t.ticket_number, t.ticket_id) AS number, t.ticket_id, t.subject, t.status, t.priority, ${asg} AS assignee,
               COALESCE(NULLIF(t.category,''),'Untagged') AS category, COALESCE(NULLIF(t.sub_category,''),'Untyped') AS type,
               t.created_time, t.due_date, t.closed_time, t.modified_time
        ${scope}
@@ -144,7 +156,7 @@ export async function getDashboard(user: User, market: string | null, range: Dat
     syncedAt: iso(synced.rows[0].s),
     tickets: tickets.rows.map(
       (r): TicketRow => ({
-        number: r.number, subject: r.subject ?? "", status: r.status ?? "", priority: r.priority ?? "",
+        number: r.number, ticketId: r.ticket_id, subject: r.subject ?? "", status: r.status ?? "", priority: r.priority ?? "",
         assignee: r.assignee, category: r.category, type: r.type,
         created: iso(r.created_time), due: iso(r.due_date), closed: iso(r.closed_time), modified: iso(r.modified_time),
       })

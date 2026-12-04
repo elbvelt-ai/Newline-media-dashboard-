@@ -2,7 +2,8 @@
 
 import { Fragment, useMemo, useState } from "react";
 import { Filter, Search } from "lucide-react";
-import { Panel, Badge } from "@/components/ui/glassy-dashboard";
+import { Panel, Badge, Dialog } from "@/components/ui/glassy-dashboard";
+import TicketHistory from "@/components/TicketHistory";
 import type { TicketRow } from "@/lib/data";
 
 type Key = "number" | "subject" | "status" | "priority" | "assignee" | "type" | "created" | "age";
@@ -23,10 +24,11 @@ const isClosed = (t: TicketRow) => t.status === "Closed";
 // The date a ticket is "placed" on the timeline for range filtering: when it closed if closed, otherwise when it was created.
 const refDate = (t: TicketRow) => (isClosed(t) ? t.closed : t.created);
 
-function Row({ t }: { t: TicketRow }) {
+function Row({ t, onOpen }: { t: TicketRow; onOpen: (t: TicketRow) => void }) {
   const od = !isClosed(t) && t.due && new Date(t.due) < new Date();
   return (
-    <tr>
+    <tr className="gd-ticket-row" onClick={() => onOpen(t)} tabIndex={0}
+      onKeyDown={(e) => { if (e.key === "Enter") onOpen(t); }}>
       <td>{t.number}</td>
       <td className="s">{t.subject}</td>
       <td><Badge status={isClosed(t) ? "Complete" : t.status} />{od && <span className="nlm-od">overdue</span>}</td>
@@ -47,6 +49,7 @@ export default function TicketTable({ tickets, groupByMarket }: { tickets: Ticke
   const [to, setTo] = useState("");
   const [key, setKey] = useState<Key>("created");
   const [dir, setDir] = useState(-1);
+  const [openTicket, setOpenTicket] = useState<TicketRow | null>(null);
 
   const inRange = (iso: string | null) => {
     if (range === "all") return true;
@@ -131,7 +134,7 @@ export default function TicketTable({ tickets, groupByMarket }: { tickets: Ticke
                 {s.groups.map(([g, list]) => (
                   <Fragment key={g}>
                     {groupByMarket && <tr className="grp"><td colSpan={8}>{g} ({list.length})</td></tr>}
-                    {list.map((t) => <Row key={t.number} t={t} />)}
+                    {list.map((t) => <Row key={t.number} t={t} onOpen={setOpenTicket} />)}
                   </Fragment>
                 ))}
               </Fragment>
@@ -139,6 +142,11 @@ export default function TicketTable({ tickets, groupByMarket }: { tickets: Ticke
           </tbody>
         </table>
       </div>
+      {openTicket && (
+        <Dialog title={`#${openTicket.number} — ${openTicket.subject}`} close={() => setOpenTicket(null)}>
+          <TicketHistory ticketId={openTicket.ticketId} />
+        </Dialog>
+      )}
     </Panel>
   );
 }
