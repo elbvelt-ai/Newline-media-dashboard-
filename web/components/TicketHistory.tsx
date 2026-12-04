@@ -17,6 +17,12 @@ type HistoryItem = {
 
 type HistoryResponse = { ticketId: string; count: number; items: HistoryItem[] };
 
+// Plain fetch() calls are not basePath-aware (only next/link and the router are),
+// so API calls made from client components must prefix the basePath themselves or
+// they silently hit the wrong path once deployed behind a reverse proxy that only
+// routes /dashboard* here (everything else falls through to the n8n container).
+const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+
 const fmt = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC" }) + " UTC";
 
@@ -33,7 +39,7 @@ function Entry({ ticketId, item }: { ticketId: string; item: HistoryItem }) {
       setLoading(true);
       setErr(null);
       try {
-        const res = await fetch(`/api/tickets/${ticketId}/thread/${item.id}`);
+        const res = await fetch(`${BASE_PATH}/api/tickets/${ticketId}/thread/${item.id}`);
         if (!res.ok) throw new Error();
         const body = await res.json();
         setContent(body.content || "<p>(no content)</p>");
@@ -85,7 +91,7 @@ export default function TicketHistory({ ticketId }: { ticketId: string }) {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(`/api/tickets/${ticketId}/history`);
+        const res = await fetch(`${BASE_PATH}/api/tickets/${ticketId}/history`);
         if (!res.ok) throw new Error();
         const body = (await res.json()) as HistoryResponse;
         if (!cancelled) setData(body);
