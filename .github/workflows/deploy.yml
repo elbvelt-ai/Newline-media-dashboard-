@@ -23,9 +23,9 @@ jobs:
         run: |
           ssh ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} '
             set -e
-            cd ~/n8n-stack/web
+            cd /home/ubuntu/n8n-stack/web
             git pull origin main
-            cd ~/n8n-stack
+            cd /home/ubuntu/n8n-stack
             docker compose build dashboard
             docker compose up -d dashboard
           '
