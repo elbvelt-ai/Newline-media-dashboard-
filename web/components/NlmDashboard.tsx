@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { BarChart3, CalendarDays, Clock3, Filter, LayoutDashboard, ListChecks, LogOut, Moon, ShieldCheck, Sun, TriangleAlert, TrendingUp } from "lucide-react";
 import { Dock, Metric, Panel, dashboardStyles, type DockItem } from "@/components/ui/glassy-dashboard";
 import { BACKGROUND, LOGO } from "@/lib/assets";
@@ -49,7 +49,39 @@ const extraStyles = `
 .nlm-range-date{border:0;background:transparent;font-weight:750;font-size:12px;color:inherit}
 .nlm-range-go{font-size:11px;font-weight:750;padding:4px 10px;border-radius:999px;border:0;background:var(--gd-teal);color:#fff;cursor:pointer}
 @media (max-width:760px){.nlm-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.gd-ticket-row{cursor:pointer}
+.gd-ticket-row:hover,.gd-ticket-row:focus-visible{background:var(--gd-inner)}
+.nlm-zoho-link{display:inline-flex;margin-inline-start:6px;color:var(--gd-muted);vertical-align:middle;opacity:0;transition:opacity .12s}
+.nlm-zoho-link svg{width:12px;height:12px}
+.gd-ticket-row:hover .nlm-zoho-link,.gd-ticket-row:focus-visible .nlm-zoho-link{opacity:1}
+.nlm-zoho-open{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:750;color:var(--gd-teal);margin-block-end:12px}
+.nlm-zoho-open svg{width:13px;height:13px}
+.nlm-metric-link{all:unset;display:contents;cursor:pointer}
+.nlm-metric-link:hover .gd-metric,.nlm-metric-link:focus-visible .gd-metric{outline:2px solid var(--gd-teal);outline-offset:2px}
+.gd-thread-list{display:flex;flex-direction:column;gap:10px;max-height:60vh;overflow-y:auto}
+.gd-thread-entry{border:1px solid var(--gd-border,rgba(127,127,127,.2));border-radius:10px;padding:10px 12px}
+.gd-thread-entry[data-dir="out"]{border-inline-start:3px solid var(--gd-teal)}
+.gd-thread-entry[data-dir="in"]{border-inline-start:3px solid var(--gd-coral)}
+.gd-thread-head{display:flex;align-items:center;gap:6px;width:100%;background:transparent;border:0;cursor:pointer;text-align:start;font-size:12px;font-weight:750;color:inherit;padding:0}
+.gd-thread-author{font-weight:850}
+.gd-thread-tag{font-size:10px;font-weight:850;text-transform:uppercase;letter-spacing:.04em;color:var(--gd-muted);background:var(--gd-inner);padding:2px 6px;border-radius:999px}
+.gd-thread-time{margin-inline-start:auto;color:var(--gd-muted);font-weight:650;white-space:nowrap}
+.gd-thread-summary{margin:6px 0 0;font-size:12px;color:var(--gd-muted);line-height:1.5}
+.gd-thread-body{margin-top:6px}
+.gd-thread-html{font-size:13px;line-height:1.5;max-width:100%;overflow-x:auto}
+.gd-thread-html img{max-width:100%;height:auto}
 `;
+
+// Wraps a Metric so the whole card is clickable without disturbing the KPI grid's layout —
+// `display:contents` makes the button invisible to layout, so the grid still sees the
+// Metric's own <article> as the direct grid item.
+function ClickableMetric({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" className="nlm-metric-link" onClick={onClick}>
+      {children}
+    </button>
+  );
+}
 
 function usePersistedTheme() {
   const [theme, setTheme] = useState<"light" | "dark">("light");
@@ -108,6 +140,9 @@ export default function NlmDashboard({ data, label, isMaster, market, showAnalys
 }) {
   const [view, setView] = useState<View>("overview");
   const [theme, toggleTheme] = usePersistedTheme();
+  const [ticketsQuery, setTicketsQuery] = useState("");
+  const [ticketsStatus, setTicketsStatus] = useState<"open" | "closed" | "stale" | "overdue">("open");
+  const [ticketsRange, setTicketsRange] = useState<{ range: "7" | "14" | "30" | "60" | "90" | "all" | "custom"; from?: string; to?: string }>({ range: "all" });
 
   useEffect(() => {
     const read = () => {
@@ -122,6 +157,40 @@ export default function NlmDashboard({ data, label, isMaster, market, showAnalys
   const select = (next: View) => {
     if (location.hash !== `#${next}`) history.pushState(null, "", `#${next}`);
     setView(next);
+  };
+
+  // Lets the "Open by analyst" / "Closed by analyst" workload bars jump straight to that
+  // analyst's own tickets — the Tickets search already matches on assignee, so no new
+  // filtering logic is needed, just carrying over which status bucket was clicked.
+  const goToAnalyst = (name: string, status: "open" | "closed") => {
+    setTicketsQuery(name === "Unassigned" ? "" : name);
+    setTicketsStatus(status);
+    setTicketsRange({ range: "all" });
+    select("tickets");
+  };
+
+  // Lets the Overview KPI cards jump to the Tickets tab pre-filtered to whatever that card
+  // was counting, so a number on a card is never a dead end.
+  const todayStr = () => new Date().toISOString().slice(0, 10);
+  const monthStartStr = () => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString().slice(0, 10);
+  const goToKpi = (status: "open" | "closed" | "stale" | "overdue", dateRange?: { from: string; to: string }) => {
+    setTicketsQuery("");
+    setTicketsStatus(status);
+    setTicketsRange(dateRange ? { range: "custom", ...dateRange } : { range: "all" });
+    select("tickets");
+  };
+
+  // Mirrors the dashboard-wide date range (the same one the KPI numbers themselves are
+  // computed from) into the from/to shape the Tickets tab's own date filter understands, so
+  // drilling into "Closed in period" shows exactly the tickets that period counted.
+  const activeRangeAsDates = (): { from: string; to: string } | undefined => {
+    if (!rangeActive) return undefined;
+    if (range === "custom" && rangeFrom && rangeTo) return { from: rangeFrom, to: rangeTo };
+    const days = range === "24h" ? 0 : range === "7d" ? 7 : range === "30d" ? 30 : range === "90d" ? 90 : null;
+    if (days === null) return undefined;
+    const to = new Date();
+    const from = new Date(to.getTime() - days * 86400000);
+    return { from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10) };
   };
 
   const k = data.kpi;
@@ -198,19 +267,29 @@ export default function NlmDashboard({ data, label, isMaster, market, showAnalys
                 {view === "overview" && (
                   <div className="gd-analytics">
                     <div className="nlm-kpis">
-                      <Metric title="Open tickets" icon={<ListChecks />} value={k.open}
-                        detail={rangeActive ? `not yet closed · ${rangeLabel}` : "not yet closed"} tone="teal" />
-                      <Metric title={rangeActive ? "Closed in period" : "Closed today"} icon={<ShieldCheck />}
-                        value={rangeActive ? k.closed_period : k.closed_today}
-                        detail={rangeActive ? rangeLabel : "resolved so far today"} />
-                      <Metric title={rangeActive ? "vs previous period" : "Closed this month"} icon={<TrendingUp />}
-                        value={rangeActive ? k.closed_period : k.closed_month}
-                        change={`${(rangeActive ? periodDelta : delta) >= 0 ? "+" : "−"}${Math.abs(rangeActive ? periodDelta : delta)}`}
-                        detail={rangeActive ? `vs ${k.prev_period_closed} previous period` : `vs ${k.closed_last_month} last month`} />
-                      <Metric title="No update in 2+ weeks" icon={<Clock3 />} value={k.stale}
-                        detail={rangeActive ? `open and quiet · ${rangeLabel}` : "open and quiet"} tone={k.stale > 0 ? "coral" : undefined} />
-                      <Metric title="Overdue" icon={<TriangleAlert />} value={k.overdue}
-                        detail={rangeActive ? `past their due date · ${rangeLabel}` : "past their due date"} tone={k.overdue > 0 ? "coral" : undefined} />
+                      <ClickableMetric onClick={() => goToKpi("open")}>
+                        <Metric title="Open tickets" icon={<ListChecks />} value={k.open}
+                          detail={rangeActive ? `not yet closed · ${rangeLabel}` : "not yet closed"} tone="teal" />
+                      </ClickableMetric>
+                      <ClickableMetric onClick={() => goToKpi("closed", rangeActive ? activeRangeAsDates() : { from: todayStr(), to: todayStr() })}>
+                        <Metric title={rangeActive ? "Closed in period" : "Closed today"} icon={<ShieldCheck />}
+                          value={rangeActive ? k.closed_period : k.closed_today}
+                          detail={rangeActive ? rangeLabel : "resolved so far today"} />
+                      </ClickableMetric>
+                      <ClickableMetric onClick={() => goToKpi("closed", rangeActive ? activeRangeAsDates() : { from: monthStartStr(), to: todayStr() })}>
+                        <Metric title={rangeActive ? "vs previous period" : "Closed this month"} icon={<TrendingUp />}
+                          value={rangeActive ? k.closed_period : k.closed_month}
+                          change={`${(rangeActive ? periodDelta : delta) >= 0 ? "+" : "−"}${Math.abs(rangeActive ? periodDelta : delta)}`}
+                          detail={rangeActive ? `vs ${k.prev_period_closed} previous period` : `vs ${k.closed_last_month} last month`} />
+                      </ClickableMetric>
+                      <ClickableMetric onClick={() => goToKpi("stale")}>
+                        <Metric title="No update in 2+ weeks" icon={<Clock3 />} value={k.stale}
+                          detail={rangeActive ? `open and quiet · ${rangeLabel}` : "open and quiet"} tone={k.stale > 0 ? "coral" : undefined} />
+                      </ClickableMetric>
+                      <ClickableMetric onClick={() => goToKpi("overdue")}>
+                        <Metric title="Overdue" icon={<TriangleAlert />} value={k.overdue}
+                          detail={rangeActive ? `past their due date · ${rangeLabel}` : "past their due date"} tone={k.overdue > 0 ? "coral" : undefined} />
+                      </ClickableMetric>
                       <Metric title={rangeActive ? "Time worked (period)" : "Time worked this week"} icon={<Clock3 />}
                         value={k.hours_week} format="hours" detail={rangeActive ? rangeLabel : "logged on tickets"} />
                     </div>
@@ -232,12 +311,12 @@ export default function NlmDashboard({ data, label, isMaster, market, showAnalys
                   <div className="nlm-grid">
                     <Panel title="By type" subtitle={rangeActive ? rangeLabel : "End User Computer, Network, Broadcast…"}><HBar data={data.types} color={1} /></Panel>
                     {scoped && <Panel title="By market" subtitle={rangeActive ? rangeLabel : "Station / category"}><Donut data={data.markets} /></Panel>}
-                    {showAnalysts && <Panel title="Open by analyst" subtitle={rangeActive ? rangeLabel : "Current ticket load"}><HBar data={data.analystOpen} color={2} /></Panel>}
-                    {showAnalysts && <Panel title={rangeActive ? "Closed (period) by analyst" : "Closed this month by analyst"} subtitle={rangeActive ? rangeLabel : undefined}><HBar data={data.analystMonth} color={0} /></Panel>}
+                    {showAnalysts && <Panel title="Open by analyst" subtitle={rangeActive ? rangeLabel : "Current ticket load · click a bar to see their tickets"}><HBar data={data.analystOpen} color={2} onBarClick={(name) => goToAnalyst(name, "open")} /></Panel>}
+                    {showAnalysts && <Panel title={rangeActive ? "Closed (period) by analyst" : "Closed this month by analyst"} subtitle={rangeActive ? rangeLabel : "Click a bar to see their tickets"}><HBar data={data.analystMonth} color={0} onBarClick={(name) => goToAnalyst(name, "closed")} /></Panel>}
                   </div>
                 )}
 
-                {view === "tickets" && <TicketTable tickets={data.tickets} groupByMarket={scoped} />}
+                {view === "tickets" && <TicketTable tickets={data.tickets} groupByMarket={scoped} initialQuery={ticketsQuery} initialStatus={ticketsStatus} initialRange={ticketsRange} />}
               </div>
             </div>
           </main>
