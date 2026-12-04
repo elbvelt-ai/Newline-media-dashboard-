@@ -1,10 +1,24 @@
 "use client";
 
 import { Fragment, useMemo, useState } from "react";
-import { Filter, Search } from "lucide-react";
+import { ExternalLink, Filter, Search } from "lucide-react";
 import { Panel, Badge, Dialog } from "@/components/ui/glassy-dashboard";
 import TicketHistory from "@/components/TicketHistory";
 import type { TicketRow } from "@/lib/data";
+
+// Zoho Desk's agent-facing ticket URL. Confirmed against the ticket object's own `webUrl`
+// field (GET /tickets/{id}) — "newlinemedia" is this org's fixed Zoho Desk portal name, so
+// it's safe to build client-side from the internal ticket_id alone.
+const zohoTicketUrl = (ticketId: string) => `https://desk.zoho.com/support/newlinemedia/ShowHomePage.do#Cases/dv/${ticketId}`;
+
+// Zoho's own priority field only has these three levels (confirmed against live data — no
+// "Critical" tier exists). Most tickets have no priority set yet, which is expected until
+// NLM's analysts start using the field; render nothing rather than a misleading placeholder.
+function PriorityBadge({ priority }: { priority: string }) {
+  if (!priority) return null;
+  const tone = priority === "High" ? "coral" : priority === "Medium" ? "ochre" : "teal";
+  return <span className="gd-status" data-state={tone}><i aria-hidden="true" />{priority}</span>;
+}
 
 type Key = "number" | "subject" | "status" | "priority" | "assignee" | "type" | "created" | "age";
 const COLS: [Key, string][] = [
@@ -29,10 +43,17 @@ function Row({ t, onOpen }: { t: TicketRow; onOpen: (t: TicketRow) => void }) {
   return (
     <tr className="gd-ticket-row" onClick={() => onOpen(t)} tabIndex={0}
       onKeyDown={(e) => { if (e.key === "Enter") onOpen(t); }}>
-      <td>{t.number}</td>
+      <td>
+        {t.number}
+        <a className="nlm-zoho-link" href={zohoTicketUrl(t.ticketId)} target="_blank" rel="noopener noreferrer"
+          title="Open in Zoho Desk" aria-label={`Open ticket ${t.number} in Zoho Desk`}
+          onClick={(e) => e.stopPropagation()}>
+          <ExternalLink aria-hidden="true" />
+        </a>
+      </td>
       <td className="s">{t.subject}</td>
       <td><Badge status={isClosed(t) ? "Complete" : t.status} />{od && <span className="nlm-od">overdue</span>}</td>
-      <td>{t.priority}</td>
+      <td><PriorityBadge priority={t.priority} /></td>
       <td>{t.assignee}</td>
       <td>{t.type}</td>
       <td>{fmt(t.created)}</td>
@@ -41,9 +62,11 @@ function Row({ t, onOpen }: { t: TicketRow; onOpen: (t: TicketRow) => void }) {
   );
 }
 
-export default function TicketTable({ tickets, groupByMarket }: { tickets: TicketRow[]; groupByMarket: boolean }) {
-  const [q, setQ] = useState("");
-  const [f, setF] = useState("open");
+export default function TicketTable({ tickets, groupByMarket, initialQuery, initialStatus }: {
+  tickets: TicketRow[]; groupByMarket: boolean; initialQuery?: string; initialStatus?: "open" | "closed";
+}) {
+  const [q, setQ] = useState(initialQuery ?? "");
+  const [f, setF] = useState<"open" | "closed" | "all">(initialStatus ?? "open");
   const [range, setRange] = useState<RangeKey>("all");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -96,7 +119,7 @@ export default function TicketTable({ tickets, groupByMarket }: { tickets: Ticke
           <input type="search" placeholder="Search tickets" aria-label="Search tickets" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
         <label className="gd-filter"><Filter aria-hidden="true" />
-          <select aria-label="Filter by status" value={f} onChange={(e) => setF(e.target.value)}>
+          <select aria-label="Filter by status" value={f} onChange={(e) => setF(e.target.value as "open" | "closed" | "all")}>
             <option value="open">Open</option>
             <option value="closed">Closed</option>
             <option value="all">All</option>
@@ -144,6 +167,9 @@ export default function TicketTable({ tickets, groupByMarket }: { tickets: Ticke
       </div>
       {openTicket && (
         <Dialog title={`#${openTicket.number} — ${openTicket.subject}`} close={() => setOpenTicket(null)}>
+          <a className="nlm-zoho-open" href={zohoTicketUrl(openTicket.ticketId)} target="_blank" rel="noopener noreferrer">
+            Open in Zoho Desk <ExternalLink aria-hidden="true" />
+          </a>
           <TicketHistory ticketId={openTicket.ticketId} />
         </Dialog>
       )}

@@ -51,6 +51,11 @@ const extraStyles = `
 @media (max-width:760px){.nlm-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .gd-ticket-row{cursor:pointer}
 .gd-ticket-row:hover,.gd-ticket-row:focus-visible{background:var(--gd-inner)}
+.nlm-zoho-link{display:inline-flex;margin-inline-start:6px;color:var(--gd-muted);vertical-align:middle;opacity:0;transition:opacity .12s}
+.nlm-zoho-link svg{width:12px;height:12px}
+.gd-ticket-row:hover .nlm-zoho-link,.gd-ticket-row:focus-visible .nlm-zoho-link{opacity:1}
+.nlm-zoho-open{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:750;color:var(--gd-teal);margin-block-end:12px}
+.nlm-zoho-open svg{width:13px;height:13px}
 .gd-thread-list{display:flex;flex-direction:column;gap:10px;max-height:60vh;overflow-y:auto}
 .gd-thread-entry{border:1px solid var(--gd-border,rgba(127,127,127,.2));border-radius:10px;padding:10px 12px}
 .gd-thread-entry[data-dir="out"]{border-inline-start:3px solid var(--gd-teal)}
@@ -122,6 +127,8 @@ export default function NlmDashboard({ data, label, isMaster, market, showAnalys
 }) {
   const [view, setView] = useState<View>("overview");
   const [theme, toggleTheme] = usePersistedTheme();
+  const [ticketsQuery, setTicketsQuery] = useState("");
+  const [ticketsStatus, setTicketsStatus] = useState<"open" | "closed">("open");
 
   useEffect(() => {
     const read = () => {
@@ -136,6 +143,15 @@ export default function NlmDashboard({ data, label, isMaster, market, showAnalys
   const select = (next: View) => {
     if (location.hash !== `#${next}`) history.pushState(null, "", `#${next}`);
     setView(next);
+  };
+
+  // Lets the "Open by analyst" / "Closed by analyst" workload bars jump straight to that
+  // analyst's own tickets — the Tickets search already matches on assignee, so no new
+  // filtering logic is needed, just carrying over which status bucket was clicked.
+  const goToAnalyst = (name: string, status: "open" | "closed") => {
+    setTicketsQuery(name === "Unassigned" ? "" : name);
+    setTicketsStatus(status);
+    select("tickets");
   };
 
   const k = data.kpi;
@@ -246,12 +262,12 @@ export default function NlmDashboard({ data, label, isMaster, market, showAnalys
                   <div className="nlm-grid">
                     <Panel title="By type" subtitle={rangeActive ? rangeLabel : "End User Computer, Network, Broadcast…"}><HBar data={data.types} color={1} /></Panel>
                     {scoped && <Panel title="By market" subtitle={rangeActive ? rangeLabel : "Station / category"}><Donut data={data.markets} /></Panel>}
-                    {showAnalysts && <Panel title="Open by analyst" subtitle={rangeActive ? rangeLabel : "Current ticket load"}><HBar data={data.analystOpen} color={2} /></Panel>}
-                    {showAnalysts && <Panel title={rangeActive ? "Closed (period) by analyst" : "Closed this month by analyst"} subtitle={rangeActive ? rangeLabel : undefined}><HBar data={data.analystMonth} color={0} /></Panel>}
+                    {showAnalysts && <Panel title="Open by analyst" subtitle={rangeActive ? rangeLabel : "Current ticket load · click a bar to see their tickets"}><HBar data={data.analystOpen} color={2} onBarClick={(name) => goToAnalyst(name, "open")} /></Panel>}
+                    {showAnalysts && <Panel title={rangeActive ? "Closed (period) by analyst" : "Closed this month by analyst"} subtitle={rangeActive ? rangeLabel : "Click a bar to see their tickets"}><HBar data={data.analystMonth} color={0} onBarClick={(name) => goToAnalyst(name, "closed")} /></Panel>}
                   </div>
                 )}
 
-                {view === "tickets" && <TicketTable tickets={data.tickets} groupByMarket={scoped} />}
+                {view === "tickets" && <TicketTable tickets={data.tickets} groupByMarket={scoped} initialQuery={ticketsQuery} initialStatus={ticketsStatus} />}
               </div>
             </div>
           </main>

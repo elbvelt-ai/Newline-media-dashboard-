@@ -373,6 +373,7 @@ export const dashboardStyles = `
 }
 .gd-status[data-state="teal"] { --gd-status-color: var(--gd-teal); }
 .gd-status[data-state="coral"] { --gd-status-color: var(--gd-coral); }
+.gd-status[data-state="ochre"] { --gd-status-color: var(--gd-ochre); }
 .gd-status i { inline-size: 5px; block-size: 5px; border-radius: 50%; background: currentColor; }
 .gd-empty { padding: 12px 3px; color: var(--gd-muted); font-size: 12px; }
 

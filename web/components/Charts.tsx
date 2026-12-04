@@ -56,7 +56,7 @@ export function DailyStacked({ analysts, rows }: { analysts: string[]; rows: Rec
   );
 }
 
-export function HBar({ data, color = 0 }: { data: NameN[]; color?: number }) {
+export function HBar({ data, color = 0, onBarClick }: { data: NameN[]; color?: number; onBarClick?: (name: string) => void }) {
   const h = Math.max(160, data.length * 30 + 20);
   return (
     <div style={{ width: "100%", height: h }}>
@@ -65,7 +65,9 @@ export function HBar({ data, color = 0 }: { data: NameN[]; color?: number }) {
           <XAxis type="number" hide />
           <YAxis type="category" dataKey="name" tick={AXIS} tickLine={false} axisLine={false} width={120} />
           <Tooltip {...TIP} />
-          <Bar dataKey="n" name="Tickets" fill={COLORS[color]} radius={[0, 6, 6, 0]} label={{ position: "right", fontSize: 11, fill: "var(--gd-muted)" }} />
+          <Bar dataKey="n" name="Tickets" fill={COLORS[color]} radius={[0, 6, 6, 0]} label={{ position: "right", fontSize: 11, fill: "var(--gd-muted)" }}
+            cursor={onBarClick ? "pointer" : undefined}
+            onClick={onBarClick ? (d: NameN) => onBarClick(d.name) : undefined} />
         </BarChart>
       </ResponsiveContainer>
     </div>
