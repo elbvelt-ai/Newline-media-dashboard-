@@ -20,8 +20,6 @@ const RANGES: [RangeKey, string][] = [
 const fmt = (s: string | null) => (s ? new Date(s).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "");
 const ageMs = (t: TicketRow) => (t.closed ? new Date(t.closed).getTime() : Date.now()) - new Date(t.created ?? Date.now()).getTime();
 const isClosed = (t: TicketRow) => t.status === "Closed";
-// The date a ticket is "placed" on the timeline for range filtering: when it closed if closed, otherwise when it was created.
-const refDate = (t: TicketRow) => (isClosed(t) ? t.closed : t.created);
 
 function Row({ t }: { t: TicketRow }) {
   const od = !isClosed(t) && t.due && new Date(t.due) < new Date();
@@ -65,7 +63,7 @@ export default function TicketTable({ tickets, groupByMarket }: { tickets: Ticke
     const rows = tickets.filter((t) => {
       if (f === "open" && isClosed(t)) return false;
       if (f === "closed" && !isClosed(t)) return false;
-      if (!inRange(refDate(t))) return false;
+      if (!inRange(t.created)) return false;
       return !ql || `${t.number} ${t.subject} ${t.assignee} ${t.type} ${t.category}`.toLowerCase().includes(ql);
     });
     const val = (t: TicketRow) => (key === "age" ? ageMs(t) : (t[key as keyof TicketRow] as string | null) ?? "");
